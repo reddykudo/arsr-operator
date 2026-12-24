@@ -1,3 +1,5 @@
+import {csrf, enabled, failure, management} from './management.js'
+import {directory, clientScript} from './directory.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
 const keys = new Map()
@@ -12,7 +14,7 @@ function respond(status, body) {
   return new Response(body, {status, headers: {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'private, no-store',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer'
   }})
@@ -20,22 +22,35 @@ function respond(status, body) {
 
 export async function handle(request, env, resolveKeys = accessKeys, load = fetch) {
   const url = new URL(request.url)
-  if (url.origin !== 'https://goat.arsr.shop' || url.pathname !== '/') return respond(404, 'Not found')
-  if (request.method !== 'GET') return respond(405, 'Method unavailable')
+  const api = url.pathname === '/api' || url.pathname.startsWith('/api/')
+  const deny = () => api ? failure(403,'FORBIDDEN','Forbidden') : respond(403,'Access denied')
+  if (url.origin !== 'https://goat.arsr.shop') return api ? failure(404,'NOT_FOUND','Not Found') : respond(404,'Not found')
+  if (!api && !['/','/contributors','/directory.js'].includes(url.pathname)) return respond(404,'Not found')
+  if (!api && request.method !== 'GET') return respond(405,'Method unavailable')
   const token = request.headers.get('Cf-Access-Jwt-Assertion')
   const {ACCESS_TEAM, ACCESS_AUD, OPERATOR_EMAIL} = env
   if (!token || !ACCESS_AUD || !OPERATOR_EMAIL || !/^[a-z0-9-]{1,63}$/.test(ACCESS_TEAM || '')) {
-    return respond(403, 'Access denied')
+    return deny()
   }
   const issuer = 'https://' + ACCESS_TEAM + '.cloudflareaccess.com'
   try {
     const {payload} = await jwtVerify(token, resolveKeys(issuer), {
       issuer, audience: ACCESS_AUD, algorithms: ['RS256'], requiredClaims: ['exp', 'email']
     })
-    if (payload.email !== OPERATOR_EMAIL) return respond(403, 'Access denied')
+    if (payload.email !== OPERATOR_EMAIL) return deny()
   } catch {
-    return respond(403, 'Access denied')
+    return deny()
   }
+  if (api) {
+    if (!url.pathname.startsWith('/api/v1/operator/')) return failure(404,'NOT_FOUND','Not Found')
+    return management(request, env, token)
+  }
+  if (url.pathname === '/directory.js' && enabled(env)) {
+    return new Response(clientScript, {headers:{'Content-Type':'text/javascript; charset=utf-8',
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
+  }
+  if (url.pathname === '/contributors' && enabled(env)) return respond(200, directory(await csrf(token)))
+  if (url.pathname !== '/') return deny()
   const fields = [...url.searchParams.keys()]
   const username = url.searchParams.get('username')
   if (fields.length && (fields.length !== 1 || !username || !/^[a-z0-9]{7,20}$/.test(username))) {
@@ -45,7 +60,7 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
     readPublic('/api/v1/appreciation-items', load),
     username && readPublic('/api/v1/public/contributors/' + username, load)
   ])
-  return respond(200, dashboard(username, profile, items))
+  return respond(200, dashboard(username, profile, items, enabled(env)))
 }
 
 export default {fetch: (request, env) => handle(request, env)}
@@ -122,7 +137,7 @@ function catalogue(result) {
     <strong>${money.format(item.priceInPaise / 100)}</strong></div>`).join('')
 }
 
-function dashboard(username, profile, items) {
+function dashboard(username, profile, items, manage) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow"><title>ARSR · Operator</title>
@@ -137,7 +152,7 @@ function dashboard(username, profile, items) {
   section:last-child{grid-column:1/-1}input,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #789486}
   input{min-width:0;flex:1 1 180px}label{width:100%}button{background:#126a4b;color:white;cursor:pointer;padding-inline:20px}
   p{color:#465e54}a{color:#126a4b}@media(max-width:760px){main{grid-template-columns:100%}}
-  </style></head><body><header><strong>ARSR / Operator</strong><small>Sandbox · Read only</small></header>
+  </style></head><body><header><strong>ARSR / Operator</strong>${manage ? '<a href="/contributors">Manage contributors</a>' : '<small>Sandbox · Read only</small>'}</header>
   <h1>Operations overview</h1><main>
   <section><h2>Contributor lookup</h2>
   <form action="/" method="get"><label for="username">Public username</label>

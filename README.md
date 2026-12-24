@@ -1,8 +1,8 @@
 # ARSR Operator
 
-Private, read-only sandbox console at https://goat.arsr.shop with public source.
+Private sandbox console at https://goat.arsr.shop with public source.
 A standalone Cloudflare Worker renders HTML after checking a signed Access
-assertion and one explicitly configured operator email. It reads the public
+assertion and one explicitly configured operator email. By default it reads the public
 catalogue and optional public profile only. Enter public usernames only.
 Queries can appear in browser history. No private service credentials, bank
 records, onboarding actions, payment controls or AWS access are required.
@@ -28,3 +28,23 @@ records, onboarding actions, payment controls or AWS access are required.
 
 Manual review guidance does not perform or record decisions. Keep using
 approved private audited procedures. Never add private keys to this repository.
+
+## Optional contributor management
+
+The default wrangler.jsonc keeps management off. Deploy the contributor
+Worker with its named OperatorOrigin entrypoint first. Use the same Cloudflare
+account. Require MFA on the whole hostname and keep the exact email policy.
+Prepare the private service and reverse proxy before enabling writes.
+
+Use npx wrangler deploy --config wrangler.management.jsonc for the management
+version. For dashboard deployments use this as the deploy command. Confirm
+the OPERATOR_ORIGIN binding and the three original runtime secrets are present.
+Add MANAGER_TO_CONTRIBUTOR_KEY as a runtime secret matching the service and
+only then set MANAGEMENT_ENABLED to the literal string true. Remove this flag
+to disable immediately. Never put the key in HTML, source or build variables.
+
+Open /contributors to search, add inactive accounts, edit names and categories,
+change status or reset credentials. One-time passwords must be handed over
+securely. The browser only uses /api/v1/operator and session-bound CSRF tokens.
+Responses include success, code, message, data, errors, requestId and timestamp.
+Never repeat an ambiguous write without checking the current account first.

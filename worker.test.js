@@ -85,3 +85,81 @@ test('redirects are not followed and malformed JSON is diagnosed', async t => {
   assert.ok(events.some(e => e.status === 302 && e.outcome === 'non_json'))
   assert.ok(events.some(e => e.status === 200 && e.outcome === 'invalid_response'))
 })
+
+import {csrf} from './management.js'
+const origin = 'https://goat.arsr.shop'
+const managementEnv = {...env, MANAGEMENT_ENABLED:'true', MANAGER_TO_CONTRIBUTOR_KEY:'m'.repeat(43)}
+async function operator(method, path, upstream, changes = {}) {
+  const token = await new SignJWT({email:env.OPERATOR_EMAIL,iss:'https://example.cloudflareaccess.com',
+    aud:'admin',exp:Math.floor(Date.now()/1000)+60}).setProtectedHeader({alg:'RS256'}).sign(privateKey)
+  const headers = {'Cf-Access-Jwt-Assertion':token,Origin:origin,'X-CSRF-TOKEN':await csrf(token),
+    'Content-Type':'application/json',Cookie:'private','X-Internal-API-Key':'forged',...changes}
+  const request = new Request(origin + path,{method,headers,body:method === 'GET' ? null : '{}'})
+  return handle(request,{...managementEnv, OPERATOR_ORIGIN:{fetch:upstream}},() => publicKey)
+}
+
+async function envelope(response,status) {
+  assert.equal(response.status,status)
+  const body = await response.json()
+  assert.deepEqual(Object.keys(body).sort(),['code','data','errors','message','requestId','success','timestamp'])
+  assert.equal(body.requestId,response.headers.get('X-Request-ID'))
+  assert.match(response.headers.get('Cache-Control'),/no-store/)
+  assert.equal(body.success,status < 300)
+  if (!body.success) {
+    assert.equal(body.data,null)
+    assert.deepEqual(body.errors,[{field:null,code:body.code,message:body.message}])
+  }
+  return body
+}
+
+test('operator denials use the API envelope before reaching the private binding', async () => {
+  const upstream = () => assert.fail('no upstream expected')
+  const path = '/api/v1/operator/contributors'
+  for (const headers of [{'X-CSRF-TOKEN':''},{Origin:'https://example.com'},{'Cf-Access-Jwt-Assertion':'invalid'}]) {
+    await envelope(await operator('POST',path,upstream,headers),403)
+  }
+  await envelope(await operator('POST',path,upstream,{'Content-Type':'text/plain'}),415)
+  await envelope(await operator('GET',path+'?key=invalid',upstream),400)
+  await envelope(await operator('GET','/api/v1/operator/payments',upstream),404)
+  await envelope(await operator('DELETE',path,upstream),405)
+  await envelope(await handle(new Request(origin+path),env),403)
+})
+
+test('operator preserves correlated backend success and conflict with no browser credentials',async () => {
+  for (const status of [201,409]) {
+    const response = await operator('POST','/api/v1/operator/contributors',async request => {
+      assert.equal(request.url,'https://contributor.arsr.shop/api/v1/operator/contributors')
+      assert.equal(request.headers.get('X-Manager-Key'),managementEnv.MANAGER_TO_CONTRIBUTOR_KEY)
+      for (const header of ['Cookie','Cf-Access-Jwt-Assertion','X-Internal-API-Key','X-CSRF-TOKEN']) {
+        assert.equal(request.headers.has(header),false)
+      }
+      assert.equal(await request.text(),'{}')
+      const success = status === 201
+      const code = success ? 'CONTRIBUTOR_CREATED' : 'CONFLICT'
+      const message = success ? 'Contributor created.' : 'Conflict'
+      return Response.json({success,code,message,data:success ? {contributorId:'example'} : null,
+        errors:success ? [] : [{field:null,code,message}],requestId:request.headers.get('X-Request-ID'),
+        timestamp:new Date().toISOString()},{status})
+    })
+    await envelope(response,status)
+  }
+})
+
+test('operator suppresses malformed and uncorrelated upstream data', async () => {
+  const response = await operator('GET','/api/v1/operator/categories',async () => Response.json({private:'secret'}))
+  const body = await envelope(response,502)
+  assert.doesNotMatch(JSON.stringify(body),/secret/)
+})
+
+test('method and ingress rate-limit errors carry standard retry and method headers', async () => {
+  const path = '/api/v1/operator/categories'
+  const upstream = () => new Response('limited',{status:429})
+  const method = await operator('POST',path,upstream)
+  assert.equal(method.headers.get('Allow'),'GET')
+  await envelope(method,405)
+  const limited = await operator('GET',path,upstream)
+  const body = await limited.json()
+  assert.equal(body.code,'RATE_LIMITED')
+  assert.equal(body.metadata.retryAfterSeconds,Number(limited.headers.get('Retry-After')))
+  assert.equal(body.data,null)
+})

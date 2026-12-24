@@ -1,0 +1,10 @@
+{
+  "name": "arsr-operator",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "services": [{"binding":"OPERATOR_ORIGIN","service":"arsr-contributor","entrypoint":"OperatorOrigin"}],
+  "routes": [{"pattern": "goat.arsr.shop", "custom_domain": true}]
+}
