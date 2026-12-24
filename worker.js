@@ -52,17 +52,45 @@ export default {fetch: (request, env) => handle(request, env)}
 
 const origin = 'https://contributor.arsr.shop'
 async function readPublic(path, load) {
+  const operation = path === '/api/v1/appreciation-items' ? 'catalogue' : 'profile'
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 5000)
+  const started = Date.now()
+  let status = null
+  let outcome = 'fetch_failed'
   try {
     const response = await load(origin + path, {
-      headers: {Accept:'application/json'}, redirect:'error', signal:AbortSignal.timeout(5000)
+      headers: {Accept:'application/json'}, redirect:'manual', signal:controller.signal
     })
+    status = response.status
+    outcome = 'invalid_response'
+    if (!/^application\/json(?:;|$)/i.test(response.headers.get('content-type') ?? '')) {
+      outcome = 'non_json'
+      return {}
+    }
     const body = await response.json()
-    if (response.status === 404 && body.code === 'NOT_FOUND') return {missing:true}
-    if (response.ok && body.success === true) return {data:body.data}
+    if (status === 404 && body?.code === 'NOT_FOUND') {
+      outcome = 'not_found'
+      return {missing:true}
+    }
+    if (!response.ok || body?.success !== true) {
+      outcome = 'upstream_error'
+      return {}
+    }
+    const data = body.data
+    if (operation === 'catalogue' ? !Array.isArray(data?.items) || data.currency !== 'INR'
+        : typeof data?.fullName !== 'string' || data.username !== path.split('/').pop()) return {}
+    outcome = 'success'
+    return {data}
   } catch {
-    // Never include upstream errors or response bodies in the console.
+    if (controller.signal.aborted) outcome = 'timeout'
+    return {}
+  } finally {
+    clearTimeout(timer)
+    const event = {event:'operator_public_read', operation, status, outcome, durationMs:Date.now()-started}
+    if (outcome === 'success' || outcome === 'not_found') console.info(event)
+    else console.warn(event)
   }
-  return {}
 }
 
 function escapeText(value) {

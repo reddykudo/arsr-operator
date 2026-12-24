@@ -61,3 +61,27 @@ test('show failures without raw error messages', async () => {
   assert.match(html,/Could not check/)
   assert.doesNotMatch(html,/private-error/)
 })
+test('reports upstream failures without logging usernames, tokens, bodies or exception text', async t => {
+  const events = []
+  t.mock.method(console,'warn',event => events.push(event))
+  await page({},env,'GET','?username=example1',async url => {
+    if (url.endsWith('example1')) throw Error('private error')
+    return new Response('private body',{status:502})
+  })
+  assert.equal(events.length,2)
+  assert.ok(events.some(e => e.operation === 'profile' && e.outcome === 'fetch_failed'))
+  assert.ok(events.some(e => e.operation === 'catalogue' && e.status === 502 && e.outcome === 'non_json'))
+  for (const event of events) assert.deepEqual(Object.keys(event).sort(),['durationMs','event','operation','outcome','status'])
+  assert.doesNotMatch(JSON.stringify(events),/private|example1|owner@example/)
+})
+test('redirects are not followed and malformed JSON is diagnosed', async t => {
+  const events = []
+  t.mock.method(console,'warn',event => events.push(event))
+  await page({},env,'GET','?username=example1',async (url, options) => {
+    if (options.redirect !== 'manual') throw Error()
+    if (url.endsWith('example1')) return Response.redirect('https://example.org')
+    return new Response('{',{headers:{'Content-Type':'application/json'}})
+  })
+  assert.ok(events.some(e => e.status === 302 && e.outcome === 'non_json'))
+  assert.ok(events.some(e => e.status === 200 && e.outcome === 'invalid_response'))
+})
