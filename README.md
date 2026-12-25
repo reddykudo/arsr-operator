@@ -48,3 +48,31 @@ change status or reset credentials. One-time passwords must be handed over
 securely. The browser only uses /api/v1/operator and session-bound CSRF tokens.
 Responses include success, code, message, data, errors, requestId and timestamp.
 Never repeat an ambiguous write without checking the current account first.
+
+## Optional sandbox bank reviews
+
+After enabling management and enforcing MFA, deploy the matching Contributor
+Service, private proxy and contributor Worker first. Set OPERATOR_TO_CONTRIBUTOR_KEY
+as a distinct runtime secret matching the bank reviewer credential on the service.
+Set BANK_REVIEW_ENABLED=true last. Removing this flag disables bank review
+without disabling onboarding. No secret belongs in the repository.
+
+Open Contributors → Bank reviews (/bank-accounts). Search an exact username
+and choose All accounts and history to inspect replacements. Confirm ownership
+privately, check the account reference and replacement warning, then enter a
+reason without personal or banking details. Verify only keeps an account inactive.
+Unblocking requires a separate activation. Refresh after a conflict or uncertain
+response before deciding again. No transfer or external verification is performed.
+
+## Optional item and commission management
+
+Enable management, then deploy Order pricing V6, updated Order Service,
+operator.inc and the arsr-contributor binding before this Worker. Use
+wrangler.management.jsonc. Add OPERATOR_TO_ORDER_KEY as a dedicated runtime
+secret matching Order, separate from contributor and bank credentials. Set
+PRICING_ENABLED=true last. Remove this flag to disable both pricing features.
+
+Open Contributors → Items and commission (/pricing). Edit whole-rupee items
+and availability or change the global commission (0–20%, two decimal places).
+Rates apply immediately to new orders. Confirm every change and provide a
+non-sensitive reason. Check current data before retrying an uncertain save.

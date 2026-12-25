@@ -1,9 +1,4 @@
-export function directory(token) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="robots" content="noindex,nofollow"><meta name="csrf" content="${token}">
-  <title>Contributors · ARSR Operator</title>
-  <style>
+export const styles = `<style>
   *{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:3vw;background:#f5f7f4;color:#142c23;font:16px/1.5 system-ui}
   header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
   header,.row{border-bottom:1px solid #dae2db;padding:16px 0}
@@ -19,8 +14,15 @@ export function directory(token) {
   nav{margin-top:16px}#notice{font-weight:600;min-height:24px}#notice.error{color:#9f2121}
   code{display:block;padding:12px;background:#edf5f0;margin:12px 0;user-select:all}
   @media(max-width:760px){main{grid-template-columns:100%}}
-  </style><script src="/directory.js" defer></script></head><body>
-  <header><strong>ARSR / Operator</strong><a href="/">Operations overview</a></header>
+  </style>`
+
+export function directory(token, bank = false, pricing = false) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow"><meta name="csrf" content="${token}">
+  <title>Contributors · ARSR Operator</title>
+  ${styles}<script src="/directory.js" defer></script></head><body>
+  <header><strong>ARSR / Operator</strong><a href="/">Operations overview</a>${pricing ? '<a href="/pricing">Items and commission</a>' : ''}${bank ? '<a href="/bank-accounts">Bank reviews</a>' : ''}</header>
   <nav><h1>Contributors</h1><button id="new" disabled>Add contributor</button></nav>
   <p role="status" id="notice">Loading contributors…</p>
   <main><section><h2>Directory</h2>

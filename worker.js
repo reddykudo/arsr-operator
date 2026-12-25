@@ -1,4 +1,6 @@
-import {csrf, enabled, failure, management} from './management.js'
+import {bankPage, bankScript} from './bank.js'
+import {pricingPage, pricingScript} from './pricing.js'
+import {pricingEnabled, bankEnabled, csrf, enabled, failure, management} from './management.js'
 import {directory, clientScript} from './directory.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
@@ -25,7 +27,7 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
   const api = url.pathname === '/api' || url.pathname.startsWith('/api/')
   const deny = () => api ? failure(403,'FORBIDDEN','Forbidden') : respond(403,'Access denied')
   if (url.origin !== 'https://goat.arsr.shop') return api ? failure(404,'NOT_FOUND','Not Found') : respond(404,'Not found')
-  if (!api && !['/','/contributors','/directory.js'].includes(url.pathname)) return respond(404,'Not found')
+  if (!api && !['/','/contributors','/directory.js','/bank-accounts','/bank.js','/pricing','/pricing.js'].includes(url.pathname)) return respond(404,'Not found')
   if (!api && request.method !== 'GET') return respond(405,'Method unavailable')
   const token = request.headers.get('Cf-Access-Jwt-Assertion')
   const {ACCESS_TEAM, ACCESS_AUD, OPERATOR_EMAIL} = env
@@ -45,11 +47,21 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
     if (!url.pathname.startsWith('/api/v1/operator/')) return failure(404,'NOT_FOUND','Not Found')
     return management(request, env, token)
   }
+  if (url.pathname === '/pricing' && pricingEnabled(env)) return respond(200, pricingPage(await csrf(token)))
+  if (url.pathname === '/pricing.js' && pricingEnabled(env)) {
+    return new Response(pricingScript, {headers:{'Content-Type':'text/javascript; charset=utf-8',
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
+  }
+  if (url.pathname === '/bank-accounts' && bankEnabled(env)) return respond(200, bankPage(await csrf(token)))
+  if (url.pathname === '/bank.js' && bankEnabled(env)) {
+    return new Response(bankScript, {headers:{'Content-Type':'text/javascript; charset=utf-8',
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
+  }
   if (url.pathname === '/directory.js' && enabled(env)) {
     return new Response(clientScript, {headers:{'Content-Type':'text/javascript; charset=utf-8',
       'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
   }
-  if (url.pathname === '/contributors' && enabled(env)) return respond(200, directory(await csrf(token)))
+  if (url.pathname === '/contributors' && enabled(env)) return respond(200, directory(await csrf(token), bankEnabled(env), pricingEnabled(env)))
   if (url.pathname !== '/') return deny()
   const fields = [...url.searchParams.keys()]
   const username = url.searchParams.get('username')

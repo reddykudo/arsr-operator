@@ -89,13 +89,13 @@ test('redirects are not followed and malformed JSON is diagnosed', async t => {
 import {csrf} from './management.js'
 const origin = 'https://goat.arsr.shop'
 const managementEnv = {...env, MANAGEMENT_ENABLED:'true', MANAGER_TO_CONTRIBUTOR_KEY:'m'.repeat(43)}
-async function operator(method, path, upstream, changes = {}) {
+async function operator(method, path, upstream, changes = {}, config = managementEnv) {
   const token = await new SignJWT({email:env.OPERATOR_EMAIL,iss:'https://example.cloudflareaccess.com',
     aud:'admin',exp:Math.floor(Date.now()/1000)+60}).setProtectedHeader({alg:'RS256'}).sign(privateKey)
   const headers = {'Cf-Access-Jwt-Assertion':token,Origin:origin,'X-CSRF-TOKEN':await csrf(token),
     'Content-Type':'application/json',Cookie:'private','X-Internal-API-Key':'forged',...changes}
   const request = new Request(origin + path,{method,headers,body:method === 'GET' ? null : '{}'})
-  return handle(request,{...managementEnv, OPERATOR_ORIGIN:{fetch:upstream}},() => publicKey)
+  return handle(request,{...config, OPERATOR_ORIGIN:{fetch:upstream}},() => publicKey)
 }
 
 async function envelope(response,status) {
@@ -162,4 +162,50 @@ test('method and ingress rate-limit errors carry standard retry and method heade
   assert.equal(body.code,'RATE_LIMITED')
   assert.equal(body.metadata.retryAfterSeconds,Number(limited.headers.get('Retry-After')))
   assert.equal(body.data,null)
+})
+
+test('bank review requires separate configuration, CSRF and exact routes', async () => {
+  const queue = '/api/v1/operator/payment-accounts'
+  const decision = '/api/v1/operator/contributors/'+crypto.randomUUID()+'/payment-accounts/'+crypto.randomUUID()
+  const config = {...managementEnv,BANK_REVIEW_ENABLED:'true',OPERATOR_TO_CONTRIBUTOR_KEY:'b'.repeat(43)}
+  let calls = 0
+  async function backend(request) {
+    calls++
+    assert.equal(request.headers.get('X-Manager-Key'),config.OPERATOR_TO_CONTRIBUTOR_KEY)
+    assert.equal(request.headers.get('Cookie'),null)
+    assert.equal(request.headers.get('X-Internal-API-Key'),null)
+    return Response.json({requestId:request.headers.get('X-Request-ID'),timestamp:new Date().toISOString(),
+      code:'OK',message:'OK',success:true,errors:[],data:{}})
+  }
+  await envelope(await operator('GET',queue,backend),403)
+  await envelope(await operator('GET',queue,backend,{},{...config,OPERATOR_TO_CONTRIBUTOR_KEY:'m'.repeat(43)}),403)
+  await envelope(await operator('PATCH',decision,backend,{'X-CSRF-TOKEN':''},config),403)
+  await envelope(await operator('GET',queue+'?filter=invalid',backend,{},config),400)
+  await envelope(await operator('POST',decision,backend,{},config),405)
+  assert.equal(calls,0)
+  await envelope(await operator('GET',queue+'?filter=PENDING&page=1&username=',backend,{},config),200)
+  await envelope(await operator('PATCH',decision,backend,{},config),200)
+  assert.equal(calls,2)
+})
+
+test('pricing needs its own key, allowlisted routes and CSRF',async () => {
+  const config = {...managementEnv,PRICING_ENABLED:'true',OPERATOR_TO_ORDER_KEY:'o'.repeat(43)}
+  let calls = 0
+  async function upstream(request) {
+    calls++
+    assert.equal(request.headers.get('X-Manager-Key'),config.OPERATOR_TO_ORDER_KEY)
+    assert.equal(request.headers.get('Cookie'),null)
+    return Response.json({requestId:request.headers.get('X-Request-ID'),timestamp:new Date().toISOString(),
+      code:'OK',message:'OK',success:true,errors:[],data:{}})
+  }
+  const base = '/api/v1/operator/'
+  await envelope(await operator('GET',base+'pricing',upstream),403)
+  await envelope(await operator('POST',base+'commissions',upstream,{'X-CSRF-TOKEN':''},config),403)
+  await envelope(await operator('DELETE',base+'items/'+crypto.randomUUID(),upstream,{},config),405)
+  await envelope(await operator('POST',base+'items?active=true',upstream,{},config),400)
+  assert.equal(calls,0)
+  for (const [method,path] of [['GET','pricing'],['POST','items'],['PATCH','items/'+crypto.randomUUID()],['POST','commissions']]) {
+    await envelope(await operator(method,base+path,upstream,{},config),200)
+  }
+  assert.equal(calls,4)
 })

@@ -6,6 +6,15 @@ export function enabled(env) {
     /^[A-Za-z0-9_-]{43,128}$/.test(env.MANAGER_TO_CONTRIBUTOR_KEY || '')
 }
 
+const queue = '/payment-accounts'
+const decision = /^\/contributors\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/payment-accounts\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+
+export function bankEnabled(env) {
+  return enabled(env) && env.BANK_REVIEW_ENABLED === 'true' &&
+    /^[A-Za-z0-9_-]{43,128}$/.test(env.OPERATOR_TO_CONTRIBUTOR_KEY || '') &&
+    env.OPERATOR_TO_CONTRIBUTOR_KEY !== env.MANAGER_TO_CONTRIBUTOR_KEY
+}
+
 export async function csrf(token) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('operator:' + token))
   return btoa(String.fromCharCode(...new Uint8Array(digest)))
@@ -21,7 +30,20 @@ export function failure(status, code, message, requestId = crypto.randomUUID()) 
     requestId, timestamp:new Date().toISOString()}, {status, headers:headers(requestId)})
 }
 
+const item = /^\/items\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+
+export function pricingEnabled(env) {
+  const key = env.OPERATOR_TO_ORDER_KEY
+  return enabled(env) && env.PRICING_ENABLED === 'true' && /^[A-Za-z0-9_-]{43,128}$/.test(key || '') &&
+    key !== env.MANAGER_TO_CONTRIBUTOR_KEY && key !== env.OPERATOR_TO_CONTRIBUTOR_KEY
+}
+
 function methods(path) {
+  if (path === '/pricing') return ['GET']
+  if (path === '/items' || path === '/commissions') return ['POST']
+  if (item.test(path)) return ['PATCH']
+  if (path === queue) return ['GET']
+  if (decision.test(path)) return ['PATCH']
   if (path === '/categories') return ['GET']
   if (path === '/contributors') return ['GET','POST']
   const match = member.exec(path)
@@ -47,12 +69,16 @@ export async function management(request, env, token) {
     response.headers.set('Allow', allowed.join(', '))
     return response
   }
-  if (!enabled(env)) return failure(403,'FORBIDDEN','Forbidden')
+  const bank = path === queue || decision.test(path)
+  const pricing = ['/pricing','/items','/commissions'].includes(path) || item.test(path)
+  if (pricing && !pricingEnabled(env)) return failure(403,'FORBIDDEN','Forbidden')
+  if (bank ? !bankEnabled(env) : !enabled(env)) return failure(403,'FORBIDDEN','Forbidden')
   const write = request.method !== 'GET'
   if (!write && request.body) return failure(400,'INVALID_REQUEST','Bad Request')
-  if (url.search && (write || path !== '/contributors' || [...url.searchParams].some(([key,value]) =>
+  if (url.search && (write || (path !== '/contributors' && path !== queue) || [...url.searchParams].some(([key,value]) =>
       url.searchParams.getAll(key).length !== 1 ||
-      !(key === 'username' && /^[a-z0-9]{0,20}$/.test(value) || key === 'page' && /^\d{1,5}$/.test(value))))) {
+      !(path === queue && key === 'filter' && /^(ALL|PENDING|ACTIVE|INACTIVE|BLOCKED|REJECTED)$/.test(value) ||
+        key === 'username' && /^[a-z0-9]{0,20}$/.test(value) || key === 'page' && /^\d{1,5}$/.test(value))))) {
     return failure(400,'INVALID_REQUEST','Bad Request')
   }
   if (write && (request.headers.get('Origin') !== url.origin ||
@@ -63,8 +89,9 @@ export async function management(request, env, token) {
     return failure(415,'UNSUPPORTED_MEDIA_TYPE','Unsupported Media Type')
   }
   const requestId = crypto.randomUUID()
-  const upstreamHeaders = {'X-Request-ID':requestId, 'X-Manager-Key':env.MANAGER_TO_CONTRIBUTOR_KEY,
+  const upstreamHeaders = {'X-Request-ID':requestId, 'X-Manager-Key':bank ? env.OPERATOR_TO_CONTRIBUTOR_KEY : env.MANAGER_TO_CONTRIBUTOR_KEY,
     Accept:'application/json'}
+  if (pricing) upstreamHeaders['X-Manager-Key'] = env.OPERATOR_TO_ORDER_KEY
   if (write) upstreamHeaders['Content-Type'] = 'application/json'
   let status
   try {
