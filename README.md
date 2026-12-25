@@ -90,3 +90,7 @@ Search by order reference, contributor UUID or status. Select a result to
 compare the order snapshot with stored payment and delivery evidence.
 Refresh before investigating differences. The two services can update at
 different times. No payment action is available on this screen.
+
+## Redeployment
+
+Wrangler preserves dashboard variables with `keep_vars`. Keep secrets in Worker secrets. Explicit configuration values still take precedence. Verify bindings and enabled features after publishing.
