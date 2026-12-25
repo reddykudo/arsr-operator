@@ -209,3 +209,31 @@ test('pricing needs its own key, allowlisted routes and CSRF',async () => {
   }
   assert.equal(calls,4)
 })
+
+test('investigation routes are scoped, opt-in and read-only',async () => {
+  const config = {...managementEnv,INVESTIGATIONS_ENABLED:'true',
+    INVESTIGATION_TO_ORDER_KEY:'o'.repeat(43),INVESTIGATION_TO_PAYMENT_KEY:'p'.repeat(43)}
+  const list = '/api/v1/operator/transactions'
+  const payment = '/api/v1/operator/payment-investigations/'+crypto.randomUUID()
+  let calls = 0
+  async function upstream(request) {
+    calls++
+    assert.equal(request.method,'GET')
+    assert.equal(request.headers.get('X-Manager-Key'),request.url.includes('payment-investigations') ?
+      config.INVESTIGATION_TO_PAYMENT_KEY : config.INVESTIGATION_TO_ORDER_KEY)
+    assert.equal(request.headers.get('Cookie'),null)
+    assert.equal(request.headers.get('X-Internal-API-Key'),null)
+    return Response.json({requestId:request.headers.get('X-Request-ID'),timestamp:new Date().toISOString(),
+      code:'OK',message:'OK',success:true,errors:[],data:{}})
+  }
+  await envelope(await operator('GET',list,upstream),403)
+  await envelope(await operator('GET',list,upstream,{},{...config,INVESTIGATION_TO_ORDER_KEY:config.INVESTIGATION_TO_PAYMENT_KEY}),403)
+  for (const path of [list+'?page=0',list+'?orderId=invalid',list+'?page=1&page=1',list+'?email=x',payment+'?raw=true']) {
+    await envelope(await operator('GET',path,upstream,{},config),400)
+  }
+  for (const path of [list,payment]) await envelope(await operator('POST',path,upstream,{},config),405)
+  assert.equal(calls,0)
+  await envelope(await operator('GET',list+'?page=1&status=SUCCESSFUL',upstream,{},config),200)
+  await envelope(await operator('GET',payment,upstream,{},config),200)
+  assert.equal(calls,2)
+})

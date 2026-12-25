@@ -1,6 +1,7 @@
 import {bankPage, bankScript} from './bank.js'
 import {pricingPage, pricingScript} from './pricing.js'
-import {pricingEnabled, bankEnabled, csrf, enabled, failure, management} from './management.js'
+import {transactionsPage, transactionsScript} from './transactions.js'
+import {investigationsEnabled, pricingEnabled, bankEnabled, csrf, enabled, failure, management} from './management.js'
 import {directory, clientScript} from './directory.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 
@@ -27,7 +28,7 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
   const api = url.pathname === '/api' || url.pathname.startsWith('/api/')
   const deny = () => api ? failure(403,'FORBIDDEN','Forbidden') : respond(403,'Access denied')
   if (url.origin !== 'https://goat.arsr.shop') return api ? failure(404,'NOT_FOUND','Not Found') : respond(404,'Not found')
-  if (!api && !['/','/contributors','/directory.js','/bank-accounts','/bank.js','/pricing','/pricing.js'].includes(url.pathname)) return respond(404,'Not found')
+  if (!api && !['/','/contributors','/directory.js','/bank-accounts','/bank.js','/pricing','/pricing.js','/transactions','/transactions.js'].includes(url.pathname)) return respond(404,'Not found')
   if (!api && request.method !== 'GET') return respond(405,'Method unavailable')
   const token = request.headers.get('Cf-Access-Jwt-Assertion')
   const {ACCESS_TEAM, ACCESS_AUD, OPERATOR_EMAIL} = env
@@ -46,6 +47,11 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
   if (api) {
     if (!url.pathname.startsWith('/api/v1/operator/')) return failure(404,'NOT_FOUND','Not Found')
     return management(request, env, token)
+  }
+  if (url.pathname === '/transactions' && investigationsEnabled(env)) return respond(200, transactionsPage())
+  if (url.pathname === '/transactions.js' && investigationsEnabled(env)) {
+    return new Response(transactionsScript, {headers:{'Content-Type':'text/javascript; charset=utf-8',
+      'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
   }
   if (url.pathname === '/pricing' && pricingEnabled(env)) return respond(200, pricingPage(await csrf(token)))
   if (url.pathname === '/pricing.js' && pricingEnabled(env)) {
@@ -72,7 +78,7 @@ export async function handle(request, env, resolveKeys = accessKeys, load = fetc
     readPublic('/api/v1/appreciation-items', load),
     username && readPublic('/api/v1/public/contributors/' + username, load)
   ])
-  return respond(200, dashboard(username, profile, items, enabled(env)))
+  return respond(200, dashboard(username, profile, items, enabled(env), investigationsEnabled(env)))
 }
 
 export default {fetch: (request, env) => handle(request, env)}
@@ -149,7 +155,7 @@ function catalogue(result) {
     <strong>${money.format(item.priceInPaise / 100)}</strong></div>`).join('')
 }
 
-function dashboard(username, profile, items, manage) {
+function dashboard(username, profile, items, manage, investigations) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow"><title>ARSR · Operator</title>
@@ -164,7 +170,7 @@ function dashboard(username, profile, items, manage) {
   section:last-child{grid-column:1/-1}input,button{font:inherit;padding:10px;border-radius:7px;border:1px solid #789486}
   input{min-width:0;flex:1 1 180px}label{width:100%}button{background:#126a4b;color:white;cursor:pointer;padding-inline:20px}
   p{color:#465e54}a{color:#126a4b}@media(max-width:760px){main{grid-template-columns:100%}}
-  </style></head><body><header><strong>ARSR / Operator</strong>${manage ? '<a href="/contributors">Manage contributors</a>' : '<small>Sandbox · Read only</small>'}</header>
+  </style></head><body><header><strong>ARSR / Operator</strong>${investigations ? '<a href="/transactions">Transactions</a>' : ''}${manage ? '<a href="/contributors">Manage contributors</a>' : '<small>Sandbox · Read only</small>'}</header>
   <h1>Operations overview</h1><main>
   <section><h2>Contributor lookup</h2>
   <form action="/" method="get"><label for="username">Public username</label>

@@ -38,7 +38,30 @@ export function pricingEnabled(env) {
     key !== env.MANAGER_TO_CONTRIBUTOR_KEY && key !== env.OPERATOR_TO_CONTRIBUTOR_KEY
 }
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function paymentReport(path) {
+  return path.startsWith('/payment-investigations/') && uuid.test(path.slice('/payment-investigations/'.length))
+}
+
+export function investigationsEnabled(env) {
+  const keys = [env.INVESTIGATION_TO_ORDER_KEY,env.INVESTIGATION_TO_PAYMENT_KEY]
+  const existing = [env.MANAGER_TO_CONTRIBUTOR_KEY,env.OPERATOR_TO_CONTRIBUTOR_KEY,env.OPERATOR_TO_ORDER_KEY]
+  return enabled(env) && env.INVESTIGATIONS_ENABLED === 'true' && keys[0] !== keys[1] &&
+    keys.every(key => /^[A-Za-z0-9_-]{43,128}$/.test(key || '') && !existing.includes(key))
+}
+
+function validSearch(params) {
+  return [...params].every(([key,value]) => {
+    if (params.getAll(key).length !== 1) return false
+    if (key === 'page') return /^[1-9][0-9]{0,4}$/.test(value)
+    if (key === 'status') return /^(ALL|CREATED|PAYMENT_PENDING|SUCCESSFUL|EXPIRED)$/.test(value)
+    return (key === 'orderId' || key === 'contributorId') && uuid.test(value)
+  })
+}
+
 function methods(path) {
+  if (path === '/transactions' || paymentReport(path)) return ['GET']
   if (path === '/pricing') return ['GET']
   if (path === '/items' || path === '/commissions') return ['POST']
   if (item.test(path)) return ['PATCH']
@@ -69,13 +92,16 @@ export async function management(request, env, token) {
     response.headers.set('Allow', allowed.join(', '))
     return response
   }
+  const investigation = path === '/transactions' || paymentReport(path)
+  if (investigation && !investigationsEnabled(env)) return failure(403,'FORBIDDEN','Forbidden')
   const bank = path === queue || decision.test(path)
   const pricing = ['/pricing','/items','/commissions'].includes(path) || item.test(path)
   if (pricing && !pricingEnabled(env)) return failure(403,'FORBIDDEN','Forbidden')
   if (bank ? !bankEnabled(env) : !enabled(env)) return failure(403,'FORBIDDEN','Forbidden')
   const write = request.method !== 'GET'
   if (!write && request.body) return failure(400,'INVALID_REQUEST','Bad Request')
-  if (url.search && (write || (path !== '/contributors' && path !== queue) || [...url.searchParams].some(([key,value]) =>
+  if (path === '/transactions' && !validSearch(url.searchParams)) return failure(400,'INVALID_REQUEST','Bad Request')
+  if (path !== '/transactions' && url.search && (write || (path !== '/contributors' && path !== queue) || [...url.searchParams].some(([key,value]) =>
       url.searchParams.getAll(key).length !== 1 ||
       !(path === queue && key === 'filter' && /^(ALL|PENDING|ACTIVE|INACTIVE|BLOCKED|REJECTED)$/.test(value) ||
         key === 'username' && /^[a-z0-9]{0,20}$/.test(value) || key === 'page' && /^\d{1,5}$/.test(value))))) {
@@ -91,6 +117,8 @@ export async function management(request, env, token) {
   const requestId = crypto.randomUUID()
   const upstreamHeaders = {'X-Request-ID':requestId, 'X-Manager-Key':bank ? env.OPERATOR_TO_CONTRIBUTOR_KEY : env.MANAGER_TO_CONTRIBUTOR_KEY,
     Accept:'application/json'}
+  if (investigation) upstreamHeaders['X-Manager-Key'] = paymentReport(path) ?
+    env.INVESTIGATION_TO_PAYMENT_KEY : env.INVESTIGATION_TO_ORDER_KEY
   if (pricing) upstreamHeaders['X-Manager-Key'] = env.OPERATOR_TO_ORDER_KEY
   if (write) upstreamHeaders['Content-Type'] = 'application/json'
   let status

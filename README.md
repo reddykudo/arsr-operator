@@ -76,3 +76,17 @@ Open Contributors → Items and commission (/pricing). Edit whole-rupee items
 and availability or change the global commission (0–20%, two decimal places).
 Rates apply immediately to new orders. Confirm every change and provide a
 non-sensitive reason. Check current data before retrying an uncertain save.
+
+## Read-only transaction investigation
+
+The overview links to /transactions when management is enabled and
+INVESTIGATIONS_ENABLED=true. Deploy the Order and Payment read endpoints,
+private NGINX routes and updated contributor Worker first. Use separate
+INVESTIGATION_TO_ORDER_KEY and INVESTIGATION_TO_PAYMENT_KEY runtime secrets
+matching their respective services. Disable the flag to hide the page and
+deny both routes. Keep MFA on the full hostname.
+
+Search by order reference, contributor UUID or status. Select a result to
+compare the order snapshot with stored payment and delivery evidence.
+Refresh before investigating differences. The two services can update at
+different times. No payment action is available on this screen.
